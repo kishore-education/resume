@@ -28,13 +28,6 @@ const aboutBlurb =
 
 const projects: Project[] = [
   {
-    title: 'Automated Server Tunneling Tool',
-    description:
-      'Shell toolkit that spins up secure Bore-powered tunnels inside Termux, exposing local services to the public internet with sane defaults.',
-    tech: ['Shell', 'Linux', 'Termux'],
-    link: 'https://github.com/kishore-education/termux-tunnel-setup',
-  },
-  {
     title: 'Gaswala',
     description:
       'End-to-end LPG delivery platform with live cylinder tracking, franchise dashboards, and proactive safety alerts for households.',
