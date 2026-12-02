@@ -50,7 +50,7 @@ function App() {
         request('/dashboard'), request('/orders'), request('/customers'), request('/products'),
       ])
       setDashboard(d); setOrders(o); setCustomers(c); setProducts(p)
-    } catch (err) { setError(`${err.message}. Check that the FastAPI service is running.`) }
+    } catch (err) { setError(`${err.message}. Check that the API service is running.`) }
     finally { setLoading(false) }
   }
   useEffect(() => { refresh() }, [])

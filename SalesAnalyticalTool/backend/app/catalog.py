@@ -3,9 +3,22 @@ from sqlalchemy import select
 
 CYLINDER_SIZES = (5, 12, 17, 19)
 GAS_CATALOG = {
-    gas_type: CYLINDER_SIZES
-    for gas_type in ("Bharat Gas", "HP Gas", "Indane", "LPG")
+    "Total": (12, 17),
+    "Indian": (5, 19),
+    "Bharath": (5, 19),
+    "HP": (5, 19),
 }
+CATALOG_ORDER = (
+    ("Total", 12),
+    ("Total", 17),
+    ("Indian", 5),
+    ("Bharath", 5),
+    ("HP", 5),
+    ("Indian", 19),
+    ("Bharath", 19),
+    ("HP", 19),
+)
+CATALOG_PRODUCTS = set(CATALOG_ORDER)
 
 
 def sync_catalog(db):
@@ -24,12 +37,15 @@ def sync_catalog(db):
 
     valid_products = {}
     for product in products:
-        if product.size_kg in CYLINDER_SIZES:
+        key = (product.gas_type, product.size_kg)
+        if key in CATALOG_PRODUCTS:
             valid_products[(product.gas_type, product.size_kg)] = product
         elif (
             product.id in referenced_ids
             or (product.gas_type == "LPG" and product.size_kg in legacy_sizes)
         ):
+            # Keep products referenced by historical orders so their records
+            # remain readable, but they are excluded from the active catalog.
             continue
         else:
             db.delete(product)

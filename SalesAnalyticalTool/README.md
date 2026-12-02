@@ -1,77 +1,106 @@
 # Flame — Gas agency order planning
 
-A React dashboard and FastAPI service for managing customer contacts, recording cylinder orders, and estimating repeat demand from WhatsApp activity. MySQL or SQLite can store the customer, product, order, and imported chat records.
+Flame is a React dashboard for customer contacts, cylinder orders, and repeat-demand estimates. The Cloudflare deployment serves the Vite frontend from Pages Functions and runs its API on Cloudflare Workers with D1. The original FastAPI backend remains available for local development and the Windows desktop build.
 
-## Run locally
+## Deploy to Cloudflare
 
-### 1. Create the database
+You need a Cloudflare account and Node.js/npm. **This app has no user login. Protect the Pages site with Cloudflare Access before publishing it**, because it contains customer names and phone numbers. Apply Access protection to production and preview hostnames so a preview URL cannot bypass the policy.
 
-For MySQL, create a database and an account for the app (adjust the credentials to your local setup):
+1. Install dependencies and authenticate:
 
-```sql
-CREATE DATABASE gas_agency CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER 'sales_user'@'localhost' IDENTIFIED BY 'change_me';
-GRANT ALL PRIVILEGES ON gas_agency.* TO 'sales_user'@'localhost';
+   ```sh
+   npm install
+   npx wrangler login
+   ```
+
+2. Create the D1 database and copy the returned `database_id` into `wrangler.jsonc`, replacing `REPLACE_WITH_D1_DATABASE_ID`:
+
+   ```sh
+   npm run d1:create
+   ```
+
+3. Create a Cloudflare Pages project named `flame-sales` (in the dashboard or with `npx wrangler pages project create flame-sales --production-branch <your-branch>`). Configure a Cloudflare Access application and policy to protect the Pages hostname.
+
+4. Create the D1 schema and initial product catalog, then deploy:
+
+   ```sh
+   npm run d1:migrate:remote
+   npm run deploy:cloudflare
+   ```
+
+   The deploy command builds `dist/` and publishes it to the Pages project. `/api/*` is handled by the Pages Function and uses the D1 binding in `wrangler.jsonc`.
+
+The Cloudflare database starts with the supported product catalog but no customers, orders, or chat messages. If your local data is in SQLite, migrate it only after setting up the remote D1 database and **before entering production data**:
+
+```sh
+python scripts/export-sqlite-to-d1.py backend/flame.db
+npx wrangler d1 execute flame-sales --remote --file=backend/d1-import.sql
 ```
 
-### 2. Configure and start the API
+The generated SQL contains private customer and WhatsApp data, replaces rows in the destination tables, and is ignored by Git. Run it only against a fresh D1 database; never publish or share that generated file.
 
-```powershell
-cd backend
-py -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-Copy-Item .env.example .env
-# Edit .env with your MySQL username and password.
-uvicorn app.main:app --reload
+## Develop
+
+For the Cloudflare backend and local D1:
+
+```sh
+npm run d1:migrate:local
+npm run dev:cloudflare
 ```
 
-For a local SQLite database instead, set `DATABASE_URL=sqlite:///./flame.db` in `backend/.env`. The API creates its tables and catalog entries on startup. Interactive API documentation is at `http://localhost:8000/docs`.
+`dev:cloudflare` builds the frontend and starts the Pages Functions runtime locally. The original combined Python/FastAPI and Vite workflow is also available:
 
-To load the supplied WhatsApp export into the local database, run from `backend`:
-
-```powershell
-python -m app.import_whatsapp "../../WhatsApp Chat with Dad.txt"
+```sh
+npm run start:all
 ```
 
-The importer archives the messages, adds customer contacts when a phone number appears with a supported cylinder size, and seeds the catalog. Entries with a phone number and cylinder size are used as forecast activity signals, not saved as confirmed orders.
+It starts Vite at `http://localhost:5173` and FastAPI at `http://localhost:8000`. The launcher initializes the local SQLite database; first run may download Python dependencies. Run the backend tests from the project directory with:
 
-### 3. Start the React app
-
-In a second terminal from the project root:
-
-```powershell
-npm install
-npm run dev
-```
-
-Open `http://localhost:5173`. The Vite development server proxies API requests to FastAPI on port `8000`; set `VITE_API_URL` to override the default `/api` path if needed.
-
-## Run backend tests
-
-From the project directory:
-
-```powershell
+```sh
 cd backend
 python -m unittest discover -s tests -v
 ```
 
-The customer-segmentation tests use an in-memory SQLite database and do not require MySQL.
+To build the Windows desktop installer, install the backend requirements in `backend/.venv-runtime`, install PyInstaller there, then run:
 
-## Using the dashboard
+```sh
+npm install
+backend/.venv-runtime/Scripts/python.exe -m pip install pyinstaller
+npm run desktop:dist
+```
 
-1. Review the supported gas products and cylinder sizes in **Products**. The catalog is limited to **5, 12, 17, and 19 kg** cylinders.
-2. Select **Add order**, choose an existing customer or add a new customer, enter the order date and cylinder quantities, and save.
-3. Review customer activity and predicted orders on **Overview**. The forecast combines repeat WhatsApp customer-and-size activity with manually recorded orders; it is an estimate, not a confirmed delivery.
+The installer is written to `release/Flame Sales Setup 1.0.0.exe`. The desktop app keeps its working database in the current Windows user's application data folder.
 
-The upcoming order estimates use each repeat customer's median gap between activity dates and their latest observed cylinder basket. Customers with fewer than two activity dates are excluded from the repeat forecast. Chat mentions may not represent completed orders, so confirm predictions before scheduling deliveries. Customers with no recorded order or matching chat activity for at least 30 days are listed as dormant.
+To import another WhatsApp export into the local FastAPI database, run from the project root:
 
-## API routes
+```sh
+cd backend
+python -m app.import_whatsapp "../../WhatsApp Chat with Dad.txt"
+```
 
-- `GET /api/dashboard` — order forecasts, customer activity, and recent order signals.
+Chat entries are forecast signals, not confirmed orders. The importer adds customers when a phone number appears with a supported cylinder size.
+
+To import a WhatsApp export directly into Cloudflare D1, generate SQL and apply it to the remote database:
+
+```sh
+cd backend
+python -m app.import_whatsapp "../../WhatsApp Chat with Dad.txt" --d1-output d1-whatsapp-import.sql
+cd ..
+npx wrangler d1 execute flame-sales --remote --file=backend/d1-whatsapp-import.sql
+```
+
+The generated file contains private chat and contact data, is ignored by Git, and can be safely applied again for the same export.
+
+## Dashboard and API
+
+The dashboard supports recording orders, reviewing customers and products, and estimating repeat demand from recorded orders and matching WhatsApp activity. Estimates are not confirmed deliveries. The catalog is limited to 5, 12, 17, and 19 kg cylinders.
+
+The Cloudflare API preserves the frontend's existing routes:
+
+- `GET /api/dashboard` — forecasts, customer activity, and recent order signals.
 - `GET|POST /api/orders` — list and record customer orders.
 - `GET|POST /api/customers` — list customer follow-up segments and create customers.
-- `GET|POST /api/products` — list or add gas products using the supported cylinder sizes.
+- `GET|POST /api/products` — list or add catalog products.
 - `GET /api/health` — API health check.
 
-This initial version is designed for a single agency workspace. It does not include user login or role management.
+The supplied ZIP includes a local SQLite database with customer contact details and imported chat messages. Keep the archive private and do not publish it.

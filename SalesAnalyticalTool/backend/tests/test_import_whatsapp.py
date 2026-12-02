@@ -3,7 +3,7 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-from app.import_whatsapp import parse_export
+from app.import_whatsapp import export_d1, parse_export
 
 
 class WhatsAppImportTests(unittest.TestCase):
@@ -26,6 +26,23 @@ class WhatsAppImportTests(unittest.TestCase):
         self.assertIsNone(messages[1].sender)
         self.assertEqual(messages[1].body, "second message")
         self.assertNotEqual(messages[0].source_key, messages[1].source_key)
+
+    def test_exports_idempotent_d1_import_for_chat_and_contact(self):
+        export = (
+            "03/04/2024, 9:20 pm - Sender: +918294254374 MSk hostel 5 kg\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "chat.txt"
+            output = Path(directory) / "d1.sql"
+            path.write_text(export, encoding="utf-8")
+
+            message_count, contact_count = export_d1(path, output)
+            sql = output.read_text(encoding="utf-8")
+
+        self.assertEqual((message_count, contact_count), (1, 1))
+        self.assertIn("INSERT OR IGNORE INTO whatsapp_messages", sql)
+        self.assertIn("WHERE NOT EXISTS (SELECT 1 FROM customers", sql)
+        self.assertIn("'MSk hostel'", sql)
 
 
 if __name__ == "__main__":

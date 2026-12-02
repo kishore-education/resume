@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import models, schemas
-from .catalog import CYLINDER_SIZES, sync_catalog
+from .catalog import CATALOG_ORDER, CATALOG_PRODUCTS, CYLINDER_SIZES, sync_catalog
 from .chat_history import extract_order_signals, normalize_phone
 from .database import SessionLocal, get_db, initialize_database, settings
 
@@ -125,11 +125,15 @@ def health():
 
 @app.get("/api/products", response_model=list[schemas.ProductOut])
 def list_products(db: Session = Depends(get_db)):
-    return db.scalars(
-        select(models.Product)
-        .where(models.Product.size_kg.in_(CYLINDER_SIZES))
-        .order_by(models.Product.gas_type, models.Product.size_kg)
-    ).all()
+    products = [
+        product
+        for product in db.scalars(
+            select(models.Product)
+        ).all()
+        if (product.gas_type, product.size_kg) in CATALOG_PRODUCTS
+    ]
+    by_key = {(product.gas_type, product.size_kg): product for product in products}
+    return [by_key[key] for key in CATALOG_ORDER if key in by_key]
 
 
 @app.post("/api/products", response_model=schemas.ProductOut, status_code=201)
@@ -137,8 +141,8 @@ def create_product(payload: schemas.ProductCreate, db: Session = Depends(get_db)
     gas_type = payload.gas_type.strip()
     if not gas_type:
         raise HTTPException(422, "Gas type cannot be blank")
-    if payload.size_kg not in CYLINDER_SIZES:
-        raise HTTPException(422, f"Cylinder size must be one of {CYLINDER_SIZES} kg")
+    if (gas_type, payload.size_kg) not in CATALOG_PRODUCTS:
+        raise HTTPException(422, "That gas product is not in the active catalog")
     existing = db.scalar(select(models.Product).where(
         models.Product.gas_type == gas_type,
         models.Product.size_kg == payload.size_kg,
@@ -224,8 +228,8 @@ def create_order(payload: schemas.OrderCreate, db: Session = Depends(get_db)):
     }
     if len(products) != len(product_ids):
         raise HTTPException(404, "A gas product was not found")
-    if any(product.size_kg not in CYLINDER_SIZES for product in products.values()):
-        raise HTTPException(422, f"Only {CYLINDER_SIZES} kg cylinders can be ordered")
+    if any((product.gas_type, product.size_kg) not in CATALOG_PRODUCTS for product in products.values()):
+        raise HTTPException(422, "Only products in the active catalog can be ordered")
     order = models.Order(
         customer_id=payload.customer_id,
         order_date=payload.order_date,

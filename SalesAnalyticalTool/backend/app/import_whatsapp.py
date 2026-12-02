@@ -91,12 +91,56 @@ def import_export(path: Path) -> tuple[int, int, int]:
     return len(new_messages), len(messages), added_customers
 
 
+def sql_value(value: str | None) -> str:
+    if value is None:
+        return "NULL"
+    return "'" + value.replace("'", "''") + "'"
+
+
+def export_d1(path: Path, destination: Path) -> tuple[int, int]:
+    messages = parse_export(path)
+    contacts = extract_customer_contacts(messages)
+    statements = []
+    for phone, name in contacts.items():
+        statements.append(
+            "UPDATE customers "
+            f"SET name = {sql_value(name)} "
+            f"WHERE phone = {sql_value(phone)} AND name = phone;"
+        )
+        statements.append(
+            "INSERT INTO customers (name, phone) "
+            f"SELECT {sql_value(name)}, {sql_value(phone)} "
+            f"WHERE NOT EXISTS (SELECT 1 FROM customers WHERE phone = {sql_value(phone)});"
+        )
+    for message in messages:
+        statements.append(
+            "INSERT OR IGNORE INTO whatsapp_messages "
+            "(source_key, sent_at, sender, body) VALUES "
+            f"({sql_value(message.source_key)}, {sql_value(message.sent_at.isoformat())}, "
+            f"{sql_value(message.sender)}, {sql_value(message.body)});"
+        )
+    destination.write_text("\n".join(statements) + "\n", encoding="utf-8")
+    return len(messages), len(contacts)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Import a WhatsApp text export.")
     parser.add_argument("export", type=Path)
+    parser.add_argument(
+        "--d1-output",
+        type=Path,
+        help="write idempotent D1 SQL instead of importing into the local database",
+    )
     args = parser.parse_args()
     if not args.export.is_file():
         parser.error(f"WhatsApp export not found: {args.export}")
+    if args.d1_output:
+        messages, contacts = export_d1(args.export, args.d1_output)
+        print(
+            f"Exported {messages} messages and {contacts} contacts to {args.d1_output}. "
+            "This file contains private customer data."
+        )
+        return
     inserted, total, customers = import_export(args.export)
     print(
         f"Imported {inserted} new messages ({total} parsed) and "
